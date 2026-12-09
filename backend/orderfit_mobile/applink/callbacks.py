@@ -292,11 +292,32 @@ def _handle_sms_mo(engine: Engine | None, client: ApplinkClient, cb: SmsMoCallba
                 {"id": uuid4(), "req_id": cb.requestId, "masked": masked},
             )
     if is_reply_address(source) and _STATUS_PATTERN.fullmatch(msg):
-        if client.settings.has_secure_endpoint(ApplinkService.SMS_SEND):
+        if _status_reply_allowed(engine, client, source):
             client.send_sms(
                 SmsSendRequest(message=STATUS_REPLY, destinationAddresses=[source]),
                 preserve_addresses=True,
             )
+        else:
+            logger.info("applink_sms_status_not_sent reason=not_eligible")
+
+
+def _status_reply_allowed(engine: Engine | None, client: ApplinkClient, source: str) -> bool:
+    if engine is None or not client.settings.approved_sms_part_charge():
+        return False
+    if not client.settings.has_secure_endpoint(ApplinkService.SMS_SEND):
+        return False
+    with engine.begin() as db:
+        allowed = db.execute(
+            text("""
+                SELECT 1
+                  FROM mobile.applink_subscription
+                 WHERE state IN ('REGISTERED', 'TRIAL')
+                   AND subscriber_id = :source
+                   AND consented_at IS NOT NULL
+            """),
+            {"source": source},
+        ).scalar_one_or_none()
+    return allowed is not None
 
 
 def _handle_sms_dlr(engine: Engine, cb: SmsDeliveryReportCallback) -> None:

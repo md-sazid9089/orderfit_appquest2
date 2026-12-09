@@ -79,6 +79,7 @@ def _carrier(base, **overrides):
         update={
             "subscription_amount_bdt": "30.00",
             "allowed_source_ips": ["testclient"],
+            "cancellation_dispatch_enabled": True,
             **overrides,
         },
     )
@@ -678,4 +679,4 @@ def test_cancel_keeps_number_reserved_until_carrier_confirms(
         active = _eventually(restarted, owner, "REGISTERED")
         assert active["msisdn_display"] != cancelled["msisdn_display"]
         assert unregister_calls == [subscriber]
-    assert confirmation_texts == (["OrderFit Pro: You have been unsubscribed."] if keyword else [])
+    assert confirmation_texts == []

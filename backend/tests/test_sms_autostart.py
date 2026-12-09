@@ -9,12 +9,14 @@ from orderfit_mobile.applink.callbacks import _STATUS_PATTERN, _STOP_PATTERN
 from orderfit_mobile.applink.config import ApplinkSettings
 from orderfit_mobile.services import pro_reconciliation
 from orderfit_mobile.services.applink_service import safe_message_id
+from orderfit_mobile.services.pro_cancellation import reconcile_cancellation
 from orderfit_mobile.services.pro_reconciliation import subscription_reconciler
 
 
 class _Settings:
     def __init__(self, *, enabled: bool) -> None:
         self.sms_dispatch_enabled = enabled
+        self.cancellation_dispatch_enabled = False
 
     def has_secure_endpoint(self, service: object) -> bool:
         del service
@@ -79,6 +81,23 @@ def test_sms_dispatch_failure_does_not_stop_settlement(monkeypatch):
 
     asyncio.run(once())
     assert started.is_set()
+
+
+def test_cancellation_worker_and_sms_price_stay_closed():
+    calls: list[str] = []
+
+    class _Quiet:
+        settings = ApplinkSettings(subscription_amount_bdt="1.39", subscription_frequency="daily")
+
+        def unregister(self, subscriber: str) -> None:
+            calls.append(subscriber)
+
+    reconcile_cancellation(object(), _Quiet())
+    assert calls == []
+    assert ApplinkSettings().approved_sms_part_charge() is False
+    priced = ApplinkSettings(sms_part_amount_bdt="0.50")
+    assert priced.approved_sms_part_charge() is True
+    assert ApplinkSettings(subscription_amount_bdt="1.39").approved_sms_part_charge() is False
 
 
 def test_stop_words_and_message_ids():

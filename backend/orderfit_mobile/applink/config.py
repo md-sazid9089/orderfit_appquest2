@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from urllib.parse import urlsplit
 
@@ -113,6 +114,20 @@ class ApplinkSettings(BaseSettings):
     # Financial alert SMS stays off unless an operator sets this for a test.
     # Process start does not send while this is false.
     sms_dispatch_enabled: bool = False
+    # A per-part SMS price. The subscription amount is a different charge.
+    sms_part_amount_bdt: str | None = None
+    # Background unregister stays off unless an operator turns it on.
+    cancellation_dispatch_enabled: bool = False
+
+    def approved_sms_part_charge(self) -> bool:
+        raw = (self.sms_part_amount_bdt or "").strip()
+        if not raw or raw.upper() == "TBD":
+            return False
+        try:
+            amount = Decimal(raw)
+        except InvalidOperation:
+            return False
+        return amount > 0
 
     def url_for(self, service: ApplinkService) -> str | None:
         raw = getattr(self, f"{service.value}_url")

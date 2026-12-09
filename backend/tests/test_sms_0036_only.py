@@ -1,7 +1,7 @@
-"""Direct SMS on a disposable database upgraded only through 0040.
+"""Direct SMS on a disposable database upgraded through 0041.
 
-The named upgrade applies 0036_mobile_sms_command and
-0040_mobile_sms_delivery_keep. It does not apply 0037, 0038, or 0039.
+The named upgrade applies 0036, 0040, and 0041_mobile_carrier_stop.
+It does not apply 0037, 0038, or 0039.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from test_applink import (
     DELIVERY_CALLBACK,
+    SMS_MO_CALLBACK,
     SUBSCRIPTION_CALLBACK,
     _settings_for_prefix,
 )
@@ -33,7 +34,7 @@ pytestmark = pytest.mark.skipif(
 
 ALERT = "/api/v1/applink/alerts/sms"
 VERIFY = "/api/v1/applink/subscription/verify"
-ONLY_0040 = "0040_mobile_sms_delivery_keep"
+ONLY_0041 = "0041_mobile_carrier_stop"
 SUBSCRIBER = "tel:8801959979376"
 MESSAGE = "OrderFit: A reserve breach needs attention."
 
@@ -51,7 +52,7 @@ def _sms_bodies(base: str) -> list[dict]:
 
 
 def test_sms_only_revision_sends_and_keeps_delivery(mock_applink_server):
-    with mobile_database_at_revision(ONLY_0040) as (admin, runtime_url):
+    with mobile_database_at_revision(ONLY_0041) as (admin, runtime_url):
         owner = uuid4()
         business = uuid4()
         password = "synthetic-test-password"
@@ -60,7 +61,7 @@ def test_sms_only_revision_sends_and_keeps_delivery(mock_applink_server):
             versions = (
                 db.execute(text("SELECT version_num FROM public.alembic_version")).scalars().all()
             )
-            assert versions == [ONLY_0040]
+            assert versions == [ONLY_0041]
             assert db.execute(text("SELECT to_regclass('mobile.applink_sms_command')")).scalar_one()
             assert db.execute(
                 text("SELECT to_regprocedure('mobile.applink_claim_sms_attempt(uuid,uuid)')")
@@ -81,7 +82,7 @@ def test_sms_only_revision_sends_and_keeps_delivery(mock_applink_server):
                 db.execute(
                     text("SELECT to_regprocedure('mobile.applink_note_unregistered(text,text)')")
                 ).scalar_one()
-                is None
+                is not None
             )
             db.execute(
                 text("""
@@ -213,6 +214,19 @@ def test_sms_only_revision_sends_and_keeps_delivery(mock_applink_server):
             assert checked.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
             assert _services(mock_applink_server).count("subscription-charging-info") == charging
 
+            status_count = len(_sms_bodies(mock_applink_server))
+            status = client.post(
+                SMS_MO_CALLBACK,
+                json={
+                    "applicationId": "APP_019222",
+                    "sourceAddress": SUBSCRIBER,
+                    "requestId": f"status-{uuid4().hex}",
+                    "message": "STATUS",
+                },
+            )
+            assert status.status_code == 200
+            assert len(_sms_bodies(mock_applink_server)) == status_count
+
             notice = client.post(
                 SUBSCRIPTION_CALLBACK,
                 json={
@@ -223,7 +237,7 @@ def test_sms_only_revision_sends_and_keeps_delivery(mock_applink_server):
                     "timeStamp": "20261208120000",
                 },
             )
-            assert notice.status_code == 503
+            assert notice.status_code == 200
 
         sent_bodies = _sms_bodies(mock_applink_server)[before:]
         assert len(sent_bodies) == 1
@@ -251,10 +265,14 @@ def test_sms_only_revision_sends_and_keeps_delivery(mock_applink_server):
                     "SELECT count(*) FROM mobile.applink_delivery_report WHERE status = 'DELIVERED'"
                 )
             ).scalar_one()
-            state = db.execute(
-                text("SELECT state FROM mobile.applink_subscription WHERE business_id = :business"),
+            state, cancel_attempted = db.execute(
+                text("""
+                    SELECT state, cancel_attempted
+                      FROM mobile.applink_subscription
+                     WHERE business_id = :business
+                """),
                 data,
-            ).scalar_one()
+            ).one()
             db.execute(
                 text("""
                 INSERT INTO mobile.applink_delivery_report (
@@ -291,7 +309,8 @@ def test_sms_only_revision_sends_and_keeps_delivery(mock_applink_server):
         assert status == "DELIVERED"
         assert logged == "DELIVERED"
         assert delivered == 1
-        assert state == "REGISTERED"
+        assert state == "UNREGISTERED"
+        assert cancel_attempted is False
         assert kept == "DELIVERED"
         assert dropped == 0
         added = _services(mock_applink_server)

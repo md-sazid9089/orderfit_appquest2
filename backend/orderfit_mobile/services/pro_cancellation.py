@@ -95,6 +95,8 @@ def _safe_to_retry_unregister(error: Exception) -> bool:
 
 
 def reconcile_cancellation(engine: Engine, client: ApplinkClient) -> None:
+    if not client.settings.cancellation_dispatch_enabled:
+        return
     claim = uuid4()
     enabled = {
         "send": client.settings.has_secure_endpoint(ApplinkService.SUBSCRIPTION_SEND),
@@ -149,7 +151,13 @@ def reconcile_cancellation(engine: Engine, client: ApplinkClient) -> None:
         )
 
     destination = locked.cancel_sms_address
-    if confirmed and destination and client.settings.has_secure_endpoint(ApplinkService.SMS_SEND):
+    charge_approved = client.settings.approved_sms_part_charge()
+    if (
+        confirmed
+        and destination
+        and charge_approved
+        and client.settings.has_secure_endpoint(ApplinkService.SMS_SEND)
+    ):
         try:
             client.send_sms(
                 SmsSendRequest(

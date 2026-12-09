@@ -5,9 +5,9 @@ cursor:
 
 # AppLink SMS release readiness
 
-Verdict: **SMS NOT READY**.
+Verdict: **API DEPLOYED. NO SMS SENT.**
 
-Direct SMS, its callbacks, and migration `0040` are ready to review in this branch. Production is still the previous image and database. Do not deploy, migrate, restart, change environment variables, call AppLink, or send an SMS until the blockers below are cleared.
+Production is image `sha256:01e74fa6869971e5ef6bcf67f7cd75d0a74b7b470a3c2b11ed649867df16486e` and Alembic `0041_mobile_carrier_stop` only. `0037`, `0038`, and `0039` are not applied. No MT, MO, reply, or DLR was sent: production has no consented recipient, and the per-part SMS price is not confirmed. The latest run is the section "Carrier STOP after 6:28 PM Asia/Dhaka on 9 December 2026". Earlier sections record the checks that led there.
 
 Checked again at about 2:26 AM Asia/Dhaka on 9 December 2026, from commit `f2a1c8d`. The behavior change in this note is commit `b35fbbb`. Subscription, OTP, billing, financial alerts, USSD, CaaS, RDS, and the financial engine were not expanded. Nothing was pushed.
 
@@ -397,3 +397,28 @@ Next action for one real handset test, and do not send the SMS until all three a
 3. Use an existing business row that is `REGISTERED` or `TRIAL` and has both `subscriber_id` and `consented_at`. Do not insert one.
 
 When those three exist, one owner or risk-officer `POST /api/v1/applink/alerts/sms` with a new idempotency key is the single send. If the new API fails before that, retag `orderfit-mobile-api:before-sms` onto `orderfit-mobile-api:sydney` and run `docker compose up -d --no-deps api`. Leave the database at `0040`. The previous Caddy file is `/opt/orderfit/Caddyfile.before-sms`.
+
+## Carrier STOP after 6:28 PM Asia/Dhaka on 9 December 2026
+
+This run did not restart development. Commit `3d0a6a0` on `cursor/sms-carrier-stop-8b6b` is the code that was built. No SMS was sent.
+
+| Item | Label |
+| --- | --- |
+| Named upgrade `0041_mobile_carrier_stop` | DEPLOYED and LIVE VERIFIED at about 7:01 PM Asia/Dhaka. Command `a78f497b-136a-4c39-8d2a-5a65cc8bc67a`. `alembic upgrade 0041_mobile_carrier_stop` only. `alembic upgrade head` was not run. `alembic_version` is that one row. `0037`, `0038`, and `0039` are not applied. `mobile.applink_subscription_check` is absent. `mobile.applink_note_unregistered(text, text)` exists. The one-argument function does not |
+| Subscription `UNREGISTERED` notice | The new function stores `UNREGISTERED` and clears `reconcile_after`, `cancel_claim`, `cancel_attempted`, `cancel_sms_address`, and `confirmed_at`. The cancellation worker therefore has nothing to send for that notice. No subscription row was inserted |
+| Cancellation worker | DEPLOYED. `APPLINK_CANCELLATION_DISPATCH_ENABLED` is unset. The running process reports the flag false, so the worker returns before any carrier call |
+| STATUS reply | DEPLOYED. A reply requires a `REGISTERED` or `TRIAL` row whose `subscriber_id` matches the sender, a stored `consented_at`, and `APPLINK_SMS_PART_AMOUNT_BDT` as a positive per-part amount. The subscription price is not that amount. The variable is unset, so the running process reports the charge not approved |
+| API image | DEPLOYED at about 7:03 PM Asia/Dhaka. Command `00fa07c8-c1e1-4f16-9c1a-eb025068e312`. Running image `sha256:01e74fa6869971e5ef6bcf67f7cd75d0a74b7b470a3c2b11ed649867df16486e`, also tagged `orderfit-mobile-api:sydney` and `orderfit-mobile-api:sms-0041`. Only `orderfit-api-1` was recreated. The first two public health checks during startup returned 502. `GET /health` and `GET /ready` then returned 200 |
+| Rollback tags | LIVE VERIFIED. `orderfit-mobile-api:before-stop` is `sha256:034c44441aaa5e4afe6f621693a257df4c013f926cef3968a03272205422d320`. `orderfit-mobile-api:before-sms` is still `sha256:51332a8f1db4cd955b7c0834c2ff4bc022e0648ef169b6d894a935f41f3fa82e` |
+| `APPLINK_SMS_DISPATCH_ENABLED` | Unset. The running process reports it false |
+| Caddy `request.uri` | LIVE VERIFIED at about 7:09 PM Asia/Dhaka. Command `82a83ea3-decf-4048-94cd-a43b16fe1c8b`. The file has two `request>uri delete` entries and no bare `format json`. The adapted config has two `request>uri` fields set to `{"filter":"delete"}`, covering the access log and the stderr log. Three new access-log lines have no `request.uri`. No new stderr line was written during the check. Caddy was not reloaded |
+| Production counts | LIVE VERIFIED before and after `0041`, with no address returned. Subscriptions 0, consented 0, eligible `REGISTERED` or `TRIAL` rows 0, SMS logs 0, alerts 0, delivery reports 0 |
+| Per-part SMS price | Not confirmed. BDT 1.39 per day was not used as an SMS price |
+| MT, MO, reply, and DLR | Not sent. There is no existing eligible row and no confirmed per-part tariff |
+| Financial engine | Unchanged since `6c4dbad`. No file under `backend/orderfit_mobile/engine` or the engine tests differs. The 492-pass run was not repeated |
+
+Disposable Postgres, before the image build: `5 passed` in 89.25 seconds for `tests/test_sms_0036_only.py` and `tests/test_sms_autostart.py`. The named upgrade in that test stops at `0041`, a STATUS message does not add an SMS send, and an `UNREGISTERED` notice returns HTTP 200 with `cancel_attempted` false. `5 passed` in 200.03 seconds for the cancellation cases in `tests/test_pro_activation.py`. The worker stays quiet unless the cancellation flag is on, and the unsubscribe text is not sent without an approved per-part charge.
+
+If this API image fails, tag `sha256:034c44441aaa5e4afe6f621693a257df4c013f926cef3968a03272205422d320` back onto `orderfit-mobile-api:sydney` and run `docker compose up -d --no-deps api`. Leave the database at `0041`. Do not restore `orderfit-mobile-api:before-sms` unless that `034c4444` image is gone. Do not downgrade. The previous Caddy file remains `/opt/orderfit/Caddyfile.before-sms`.
+
+A real handset test is still blocked. Do not insert a subscriber. Send only when an existing row is `REGISTERED` or `TRIAL` and already has `subscriber_id` and `consented_at`, and only after the carrier's per-part price is confirmed and set as `APPLINK_SMS_PART_AMOUNT_BDT`. One owner or risk-officer `POST /api/v1/applink/alerts/sms` with a new idempotency key is the single send. The MO and delivery-report URLs are still not registered in the AppLink portal.

@@ -64,7 +64,8 @@ async def subscription_reconciler(engine: Engine, client: ApplinkClient):
         while not stop.is_set():
             try:
                 await asyncio.to_thread(process_report_settlements, engine)
-                await asyncio.to_thread(reconcile_cancellation, engine, client)
+                if client.settings.cancellation_dispatch_enabled:
+                    await asyncio.to_thread(reconcile_cancellation, engine, client)
                 if client.settings.has_secure_endpoint(ApplinkService.SUBSCRIPTION_CHARGING_INFO):
                     await asyncio.to_thread(reconcile_subscriptions, engine, client)
                 if (

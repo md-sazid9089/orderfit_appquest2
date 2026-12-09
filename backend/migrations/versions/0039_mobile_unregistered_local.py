@@ -18,7 +18,7 @@ depends_on = None
 def upgrade() -> None:
     op.execute("DROP FUNCTION IF EXISTS mobile.applink_note_unregistered(text)")
     op.execute("""
-        CREATE FUNCTION mobile.applink_note_unregistered(p_subscriber text, p_stamp text)
+        CREATE OR REPLACE FUNCTION mobile.applink_note_unregistered(p_subscriber text, p_stamp text)
         RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, mobile AS $$
             WITH candidates AS (
                 SELECT s.business_id, s.activation_id
